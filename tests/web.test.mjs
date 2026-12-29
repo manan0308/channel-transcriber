@@ -43,3 +43,11 @@ test("archive source IDs and cue timing validated",()=>{
   assert.throws(()=>check({...item,video:"https://somewhere.invalid/"}));
   assert.throws(()=>check({...item,segments:[{start:-1,end:Infinity,text:"x"}]}));
 });
+
+test("language detection considers only the language tokens in the audio scores", async()=>{
+  const {likelyLanguage}=await import("../web/shared.js");
+  const tokens={"<|en|>":2,"<|hi|>":3,"<|fr|>":4,"<|translate|>":1};
+  assert.equal(likelyLanguage([100,50,0.2,0.9,0.3],tokens),"hi");
+  assert.equal(likelyLanguage([-2,3,-1,-4,-2],tokens),"en");
+  assert.throws(()=>likelyLanguage([],tokens));
+});

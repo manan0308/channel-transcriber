@@ -1,16 +1,15 @@
-import { mkdir, cp, copyFile, readFile } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { mkdir, copyFile, readdir } from 'node:fs/promises'
+import { resolve, join } from 'node:path'
+import { buildRuntime } from './runtime.mjs'
+import { buildShell } from './shell.mjs'
 
-const output = resolve(process.argv[2] || 'web-dist');
-const vendor = join(output, "vendor");
-await mkdir(vendor, {recursive:true});
-await cp("web", output, {recursive:true});
-for (const file of ["transformers.min.js", "ort-wasm-simd-threaded.jsep.mjs", "ort-wasm-simd-threaded.jsep.wasm"]) {
-  await copyFile("node_modules/@huggingface/transformers/dist/" + file, join(vendor, file));
-}
-await copyFile("node_modules/fflate/esm/browser.js", join(vendor, "fflate.js"));
-await copyFile("node_modules/fflate/LICENSE", join(vendor, "fflate-license.txt"));
-await copyFile("node_modules/@huggingface/transformers/LICENSE", join(vendor, "transformers-license.txt"));
-await copyFile("LICENSE",join(output, "license.txt"));
-const ort = JSON.parse(await readFile("node_modules/onnxruntime-web/package.json"));
-console.log("Static app built at", output, "with ONNX Runtime Web", ort.version);
+const output = resolve(process.argv[2] || 'web-dist')
+await mkdir(output, { recursive: true })
+const files = (await readdir('web')).filter(file => file !== 'sw.js')
+for (const file of files) await copyFile(join('web', file), join(output, file))
+await buildRuntime(output)
+await copyFile('node_modules/fflate/esm/browser.js', join(output, 'vendor/fflate.js'))
+await copyFile('node_modules/fflate/LICENSE', join(output, 'vendor/fflate-license.txt'))
+await copyFile('LICENSE', join(output, 'license.txt'))
+await buildShell(output, 'channel', [...files, 'vendor/fflate.js'])
+console.log('Static app built at', output)

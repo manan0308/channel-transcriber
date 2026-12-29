@@ -1,22 +1,39 @@
 # Channel Transcriber
 
-Turn a YouTube channel or a local recording into plain text with timestamps. The channel workflow downloads a few files at a time, reuses one Whisper model and saves progress in SQLite. Run it on a CPU, a CUDA machine or an optional Modal GPU.
+[**Open Channel Transcriber**](https://www.mananagarwal.in/ai-tinkering/channel-transcriber/) · [All apps](https://www.mananagarwal.in/apps/)
 
-## Transcribe in your browser
+Turn a batch of recordings into searchable transcripts. Search across files, jump to the matching audio and export text or subtitles. For a YouTube channel, the app prepares a command to run on your computer.
 
-Open [Channel Transcriber](https://www.mananagarwal.in/ai-tinkering/channel-transcriber/) and choose **Files & folders**. Add recordings, select a spoken language or auto-detection, then start the batch. Choose a timestamp to replay audio. Search across your transcripts and download text, SRT subtitles or a ZIP containing everything.
+| What you have | Where to start |
+| --- | --- |
+| Audio, video or a folder of recordings | **Files & folders** in the browser |
+| An SRT, WebVTT or a ZIP made by this tool | **Import transcripts** in the Batch panel |
+| A YouTube channel you have permission to process | [YouTube channel workflow](#process-an-authorized-youtube-channel) |
+| A long recording or a job you need to resume | [Python command-line tool](#run-locally) |
 
-The first transcription fetches a pinned multilingual Whisper model from Hugging Face. Tiny uses roughly 65 MB including the runtime. Base requires roughly 105 MB. The app decodes recordings locally and runs one model in a Web Worker. It sends no recordings or transcripts to the server. It keeps the queue in memory, so download a copy before closing the tab. Use **Import transcripts** to reopen an archive or work with existing SRT and WebVTT files.
+## Transcribe files in your browser
 
-Browser codec support varies. For unsupported formats, convert to WAV or use the Python command below. The browser decodes one entire recording into memory at a time. Use the CLI for long videos or memory-constrained devices. Review the result, especially mixed-language passages, names, numbers and timestamps.
+1. **Choose files** or **Add folder**. On phones without folder support, select multiple files in the file picker.
+2. Choose the spoken language or leave **Auto-detect** on. Pick **Tiny** for speed or **Base** for a larger model. Start the batch and keep this tab open.
+3. Open a completed transcript. Search across files, tap a timestamp to listen, or copy and save a single result. **Download all** creates a ZIP containing text, SRT subtitles and a searchable index.
+
+Use **Import transcripts** to reopen the ZIP. It contains no recordings. Stop a batch to keep completed files available, then resume pending items in the same tab. Save a copy before clearing the batch or closing the tab.
+
+## What stays private
+
+Your browser decodes one recording at a time and runs Whisper locally. The web app keeps audio, filenames, captions and search terms on your device. It stores the queue in memory. Copying and downloading transcripts puts them on your clipboard or device. Opening a YouTube timestamp navigates to YouTube.
+
+On first use the app downloads the speech engine from the site and model weights from Hugging Face. Allow about 65 MB in total for Tiny or 105 MB for Base. After a successful online run, look for **Ready offline** before disconnecting. That browser can then reopen the app and transcribe using the saved model. Storage limits, private browsing or clearing site data may remove the cache.
+
+Auto-detection uses the first voiced section of each file. Choose a language manually if the introduction is unrepresentative. Review names, numbers and timing, especially in mixed speech. If a browser cannot decode a file, try PCM WAV or MP3. For long recordings or limited device memory, use the Python tool.
 
 ## Process an authorized YouTube channel
 
-1. Choose **YouTube channel** in the web app. Paste a channel URL or handle, then choose a batch size, model, language and terminal.
-2. Copy the setup commands and run them locally with Git, Python and Deno installed. Run the generated channel command from the repository directory. The browser never sends the channel URL to an inference server.
-3. Open the resulting **channel.zip** under **Import transcripts**. Select any timestamp to open the original upload on YouTube.
+1. In **YouTube channel**, paste a channel URL or handle. Start with **Latest upload** and select your terminal. **Build channel command** generates commands locally.
+2. On your computer, install Git, Python 3.11 or 3.12 and Deno. Run the setup commands once, then the generated command from the repository directory. The Python tool reads the channel’s Videos tab and saves `channel.zip`.
+3. Open the ZIP with **Import transcripts**. Search the results and select a timestamp to open the original video on YouTube. Increase the upload count once the first run looks right.
 
-The command reads the channel’s Videos tab. Start with one upload and select all uploads after checking the result. Use only content you have permission to download and transcribe. YouTube can restrict downloads from some locations. Keep yt-dlp and Deno current.
+Only download and transcribe material you have permission to process. YouTube may restrict downloads. Keep yt-dlp and Deno current. The channel job needs internet access. Local Whisper inference is the default. The [optional Modal route](#optional-modal-gpu-batch) sends audio off-device and may incur charges.
 
 ## Run locally
 
@@ -33,7 +50,7 @@ python src/channel_transcriber.py --help
 
 On Windows, activate the environment with `.venv\Scripts\Activate.ps1` in PowerShell. The first transcription downloads model weights. Later runs can use `--offline` with a cached model. Local audio stays on the machine. Output goes under `data/transcripts/Local/`. The command preserves the input audio.
 
-For an individual recording, set `RECORDING` to a local path. For a channel, set `CHANNEL_URL` to the channel’s full HTTPS address.
+Replace `RECORDING` with a local media path or `CHANNEL_URL` with your authorized channel’s HTTPS address. Use the command for your input. In a macOS or Linux shell you can set these variables before running the command.
 
 ```sh
 python src/channel_transcriber.py --audio "$RECORDING"
@@ -72,7 +89,7 @@ Review the filenames. Repeat the last command with `--confirm-upload` to send th
 
 ## Build and test the browser app
 
-Use Node.js 20 or later and Python 3.11 or 3.12 from the repo root.
+Use Node.js 20 or newer, npm, `tar` and Python 3.11 or 3.12. Run these commands from the cloned repository root. The first build downloads the pinned Transformers.js browser distribution from the npm registry. It verifies the SHA-512 digest before extracting only its browser assets and licence. The archive is cached in `.runtime-cache/`.
 
 ```sh
 npm ci --ignore-scripts
@@ -86,7 +103,7 @@ Open [localhost](http://127.0.0.1:8080/). Python tests use isolated progress dat
 
 To exercise real browser transcription, build the app first. Install Python Playwright with `python -m pip install playwright`, run `python -m playwright install chromium`, then run `python tests/browser_check.py "$RECORDING"` with a short recording you may process. The check opens a temporary localhost server, loads public model weights, verifies mobile and desktop widths, transcribes the recording, and reopens the downloaded ZIP.
 
-Deploy only `web-dist/` under a URL ending in a slash. Serve JavaScript modules as JavaScript and WebAssembly as `application/wasm`. The static app needs HTTPS or localhost. With a strict Content Security Policy, allow the following directives.
+Deploy only `web-dist/` under a URL ending in a slash. Serve JavaScript modules as JavaScript and WebAssembly as `application/wasm`. Use HTTPS or localhost and let the browser revalidate `sw.js` for app updates. With a strict Content Security Policy, allow the following directives.
 
 ```text
 default-src 'self'
@@ -96,7 +113,7 @@ media-src 'self' blob:
 connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co
 ```
 
-The build bundles [Transformers.js](https://github.com/huggingface/transformers.js), [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) and [fflate](https://github.com/101arrowz/fflate). Model revisions for [Whisper tiny](https://huggingface.co/Xenova/whisper-tiny) and [Whisper base](https://huggingface.co/Xenova/whisper-base) are pinned in `web/engine.js`.
+The build bundles [Transformers.js](https://github.com/huggingface/transformers.js), [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) and [fflate](https://github.com/101arrowz/fflate). Model revisions for [Whisper tiny](https://huggingface.co/Xenova/whisper-tiny) and [Whisper base](https://huggingface.co/Xenova/whisper-base) are pinned in `web/shared.js`.
 
 ## License
 

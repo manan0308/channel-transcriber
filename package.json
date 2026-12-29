@@ -1,7 +1,12 @@
 {
-  "name":"channel-transcriber",
-  "private":true,
-  "type":"module",
-  "scripts":{"build":"node scripts/build-web.mjs","test":"node --test tests/web.test.mjs"},
-  "dependencies":{"@huggingface/transformers":"3.8.1","fflate":"0.8.2"}
+  "name": "channel-transcriber",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-web.mjs",
+    "test": "node --test tests/web.test.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.4"
+  }
 }

@@ -41,7 +41,7 @@ def main():
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.goto(f"http://127.0.0.1:{server.server_port}/")
         page.locator("#language option").first.wait_for(state="attached")
-        for width in (320, 375, 1200):
+        for width in (320, 390, 768, 1200):
             page.set_viewport_size({"width": width, "height": 900})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator("#model").select_option(args.model)
@@ -57,6 +57,8 @@ def main():
         archive = download.value.path()
         with ZipFile(archive) as result:
             assert "channel.json" in result.namelist()
+        page.locator("#model-size").filter(has_text="Ready offline").wait_for(timeout=15000)
+        page.context.set_offline(True)
         page.reload()
         page.locator("#language option").first.wait_for(state="attached")
         with archive.open("rb") as data:
@@ -66,7 +68,7 @@ def main():
         page.locator("#lines .cue").first.wait_for(timeout=10000)
         assert page.locator("#lines").inner_text() == text
         assert not errors, errors
-        print("Transcription, download and reimport passed.")
+        print("Transcription, download, offline reload and reimport passed.")
         browser.close()
         server.shutdown()
 

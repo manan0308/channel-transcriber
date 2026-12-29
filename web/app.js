@@ -1,4 +1,5 @@
-import { languages, cliCommands, clock, plain, subtitle, captions, checkedArchive } from "./shared.js";
+import { cached, prepare, shell } from "./offline.js";
+import { revisions, languages, cliCommands, clock, plain, subtitle, captions, checkedArchive } from "./shared.js";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "./vendor/fflate.js";
 
 const $ = id => document.getElementById(id);
@@ -41,16 +42,23 @@ function safeName(title) {
 for(const id of ["language","cli-language"]) {
   for(const [code,name] of Object.entries(languages)) $(id).append(new Option(name,code));
 }
-if(navigator.platform.startsWith("Win")) $("platform").value="ps";
+if(navigator.platform?.startsWith("Win")) $("platform").value="ps";
 for(const mode of ["media","channel"]) $(mode+"-tab").onclick=()=>{
   for(const id of ["media","channel"]) {
     $(id).hidden=id!==mode; $(id+"-tab").setAttribute("aria-pressed",String(id===mode));
   }
 };
-$("model").onchange=()=>{
-  $("model-size").textContent="First use loads about "+($("model").value==="tiny" ? "65" : "105")+" MB of software and model weights. The browser can cache them for later.";
-};
-$("model").onchange();
+async function modelStatus() {
+  const model = $("model").value;
+  const {offline, model:hit} = await cached("channel", "Xenova/whisper-" + model, revisions[model]);
+  if ($("model").value !== model) return;
+  $("model-size").textContent = offline ? "Ready offline. This browser has saved the app and selected model." :
+    hit ? "Model saved. Run one file online to prepare this browser for offline use." :
+    "The first run downloads about " + (model === "tiny" ? "65" : "105") + " MB for Whisper and the speech engine.";
+}
+$("model").onchange=modelStatus;
+modelStatus();
+shell.then(modelStatus);
 $("job").oninput=()=>{ $("command").hidden=true; $("url-error").hidden=true; };
 $("job").onsubmit=e=>{
   e.preventDefault();
@@ -59,7 +67,8 @@ $("job").onsubmit=e=>{
       model:$("cli-model").value,quantity:$("quantity").value,platform:$("platform").value});
     for(const name of ["setup","run"]) $(name).textContent=commands[name];
     $("command").hidden=false; $("url-error").hidden=true;
-    $("command").scrollIntoView({block:"nearest"});
+    $("command").focus({preventScroll:true});
+    $("command").scrollIntoView({block:"start"});
   } catch (err) { $("url-error").textContent=err.message; $("url-error").hidden=false; }
 };
 document.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>copy($(b.dataset.copy).textContent,b));
@@ -142,11 +151,11 @@ function render() {
   $("count").textContent=files.length;
   $("empty").hidden=!!files.length;
   $("clear").hidden=!files.length || !!active;
-  $("export").hidden=$("results").hidden=!ready().length;
+  $("jump").hidden=$("export").hidden=$("results").hidden=!ready().length;
   $("start").disabled=active ? stopped : !pending().length;
   $("start").textContent=active ? (stopped ? "Stopping…" : "Stop batch")
     : pending().length ? "Transcribe "+pending().length+" file"+(pending().length===1?"":"s") : "Start transcription";
-  $("model").disabled=$("language").disabled=!!active;
+  $("channel-tab").disabled=$("model").disabled=$("language").disabled=!!active;
   $("items").replaceChildren();
   $("items").hidden=!files.length;
   files.forEach((f,i)=>{
@@ -155,13 +164,16 @@ function render() {
     const done=f.segments?.length;
     record.append(done ? button(f.title,()=>show(f,true),"link") : make("b",f.title));
     const size=f.file ? (f.file.size/1048576).toFixed(1)+" MB · " : "";
-    record.append(make("small",size+(f.error || (f===active ? "Working" : done ? done+" captions · Open transcript" : "Queued"))));
+    const spoken=f.language ? (languages[f.language] || f.language.toUpperCase())+" · " : "";
+    record.append(make("small",size+(f.error || (f===active ? "Working" : done ? spoken+done+(done===1?" caption":" captions")+" · Open transcript" : "Queued"))));
     row.append(make("span",String(i+1).padStart(2,"0"),"number"),record);
     if (!active) {
       const b=button("×",()=>{
         files.splice(files.indexOf(f),1); status();
         if (current===f) show(ready()[0]);
         render();searchAll();
+        const buttons=$("items").querySelectorAll(".remove");
+        (buttons[Math.min(i,buttons.length-1)] || $("choose")).focus();
       },"remove");
       b.setAttribute("aria-label","Remove "+f.title);
       row.append(b);
@@ -177,12 +189,18 @@ function releasePlayer(){
 $("clear").onclick=()=>{
   if(ready().length && !confirm("Clear the transcripts in this tab? Download a copy first if you need them.")) return;
   files.length=0;show(null);notice();status();render();$("search-results").replaceChildren();
+  $("import").focus({preventScroll:true});
 };
+function goToTranscripts() {
+  $("results-title").focus({preventScroll:true});
+  $("results").scrollIntoView({block:"start"});
+}
+$("jump").onclick=goToTranscripts;
 function show(f,scroll=false) {
   releasePlayer();current=f;
   $("viewer").hidden=!f;$("search-results").hidden=true;$("search").value="";
   $("lines").replaceChildren();
-  if(!f) return;
+  if(!f) { $("title").textContent=""; $("hint").textContent=""; return; }
   $("title").textContent=f.title;
   $("player").hidden=!f.file;
   if (f.file) {audioURL=URL.createObjectURL(f.file);$("player").src=audioURL;}
@@ -201,11 +219,12 @@ function show(f,scroll=false) {
       catch {notice("This browser cannot play the original file. Download the transcript to use with an external player.");}
     },"stamp");
     else stamp=make("span",clock(s.start),"stamp");
+    if(f.video || f.file) stamp.setAttribute("aria-label","Play "+clock(s.start)+(f.video ? " on YouTube" : ""));
     line.append(stamp,make("span",s.text,"body"));nodes.append(line);
   }
   $("lines").append(nodes);
   $("lines").scrollTop=0;
-  if(scroll) $("results").scrollIntoView({block:"start"});
+  if(scroll) goToTranscripts();
 }
 $("player").ontimeupdate=()=>{
   if(!current?.file) return;
@@ -229,6 +248,7 @@ function searchAll() {
       const result=button(f.title+" · "+clock(line.start),()=>{
         show(f);
         const cue=$("lines").children[i];
+        cue.tabIndex=-1;cue.focus({preventScroll:true});
         cue.scrollIntoView({block:"center"});cue.classList.add("now");
       },"match");
       result.append(make("span",line.text)); box.append(result);
@@ -238,6 +258,15 @@ function searchAll() {
   box.scrollTop=0;
 }
 $("search").oninput=searchAll;
+$("search").onkeydown=event=>{
+  if(event.isComposing) return;
+  if(event.key==="Enter") {
+    event.preventDefault();
+    $("search-results").querySelector(".match")?.click();
+  } else if(event.key==="Escape") {
+    $("search").value=""; searchAll();
+  }
+};
 $("copy-text").onclick=()=>copy(current.segments.map(s=>s.text).join(" "),$("copy-text"));
 $("txt").onclick=()=>save(new Blob([plain(current.segments)],{type:"text/plain;charset=utf-8"}),safeName(current.title)+".txt");
 $("srt").onclick=()=>save(new Blob([subtitle(current.segments)],{type:"application/x-subrip"}),safeName(current.title)+".srt");
@@ -279,7 +308,7 @@ function transcribe(audio,prefix) {
         progress.value=data.seconds;
         status(prefix+"Transcribing "+clock(data.seconds)+" of "+clock(duration));
       } else if(data.type==="complete") {
-        if(data.segments.length)resolve(data.segments);
+        if(data.segments.length){active.language=data.language;resolve(data.segments);}
         else reject(Error("No speech recognized. Check the language or use Base."));
       } else if(data.type==="error") {
         const msg=data.stage==="load" ? "Model download failed. Check your connection and browser settings, then retry." :
@@ -305,6 +334,8 @@ $("start").onclick=async()=>{
     status(prefix+"Reading audio…");
     let decoding=true;
     try{
+      if(idx===0) await prepare();
+      if(stopped) break;
       const audio=await decode(f.file);
       if(stopped)break;
       decoding=false;
@@ -325,6 +356,7 @@ $("start").onclick=async()=>{
   active=null;
   status((stopped||halted?"Batch stopped · ":"")+complete+" completed"+(failed?" · "+failed+" failed":"")+
     (pending().length?" · "+pending().length+" remaining":""));
-  stopped=false;render();
+  stopped=false;render();modelStatus();
+  if (ready().length && $("start").disabled) $("jump").focus({preventScroll:true});
 };
 render();

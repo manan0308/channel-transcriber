@@ -1,3 +1,21 @@
+export const revisions = {
+  tiny: "5332fcc35e32a33b86612b9a57a89be7906102b1",
+  base: "64da57285918e20ea79ea5c88eed7197933abaa8"
+};
+
+export function likelyLanguage(scores, tokens) {
+  let best = -Infinity, language;
+  for (const [token,index] of Object.entries(tokens)) {
+    const match = /^<\|([a-z]{2,3})\|>$/.exec(token);
+    if (match && scores[index] > best) {
+      best = scores[index];
+      language = match[1];
+    }
+  }
+  if (!language) throw Error("No spoken language detected.");
+  return language;
+}
+
 // Prefer a quiet boundary near the end of each Whisper window. Every sample
 // belongs to exactly one window, keeping memory bounded during inference.
 export function* windows(audio) {
