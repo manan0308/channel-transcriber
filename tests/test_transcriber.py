@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import importlib.util
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -51,6 +52,16 @@ class FakeWhisper:
         return iter([SimpleNamespace(start=3662.7, text=" Synthetic speech.")]), SimpleNamespace(
             language="en", duration=3665.1
         )
+
+
+class AudioIntegrationTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("faster_whisper"), "install requirements.txt for audio decoding")
+    def test_installed_decoder_can_read_sample(self):
+        # Exercise faster-whisper and PyAV together without fetching model weights.
+        from faster_whisper.audio import decode_audio
+        path = Path(app.__file__).resolve().parents[1] / "preview" / "sample.wav"
+        audio = decode_audio(str(path), sampling_rate=16000)
+        self.assertAlmostEqual(len(audio) / 16000, 9.008, places=2)
 
 
 class TranscriberTests(unittest.TestCase):

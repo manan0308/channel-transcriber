@@ -1,2 +1,4 @@
 faster-whisper>=1.2.1,<2
+# faster-whisper 1.2.1 passes metadata_errors to av.open, removed in PyAV 19.
+av>=16,<19
 yt-dlp[default]>=2025.11.12
