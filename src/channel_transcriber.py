@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Batch YouTube transcription, local inference and an offline demonstration."""
+"""Batch YouTube transcription and local inference with a portable transcript archive."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
+import json
 import logging
 from pathlib import Path
 import re
 import sqlite3
-import tempfile
 import threading
 import time
-from types import SimpleNamespace
+import zipfile
 from typing import List, Optional
 from urllib.parse import urlparse
 
@@ -86,6 +86,8 @@ class ProgressTracker:
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
+        if "segments_json" not in {row[1] for row in cursor.execute("PRAGMA table_info(videos)")}:
+            cursor.execute("ALTER TABLE videos ADD COLUMN segments_json TEXT")
         self.conn.commit()
 
     def add_video(self, video: VideoInfo):
@@ -102,7 +104,7 @@ class ProgressTracker:
 
     def update_status(self, video_id: str, status: str, **kwargs):
         """Update video status and optional fields"""
-        if kwargs.keys() - {"audio_path", "transcript_path", "error_message"}:
+        if kwargs.keys() - {"audio_path", "transcript_path", "error_message", "segments_json"}:
             raise ValueError("Unknown progress field")
         with self._lock:
             cursor = self.conn.cursor()
@@ -358,8 +360,12 @@ class Transcriber:
             temporary.write_text(transcript, encoding="utf-8")
             temporary.replace(transcript_path)
             logger.info("Transcribed %s in %.1fs → %s", video_id, elapsed, transcript_path)
+            timing = [
+                {"start": float(seg.start), "end": float(seg.end), "text": seg.text.strip()}
+                for seg in segments_list if seg.text.strip()
+            ]
             tracker.update_status(video_id, "completed", transcript_path=str(transcript_path),
-                                  error_message=None)
+                                  error_message=None, segments_json=json.dumps(timing, ensure_ascii=False))
 
             return str(transcript_path)
 
@@ -477,30 +483,48 @@ def run_local(args, tracker, model=None):
     return transcriber.transcribe_single(video_id, str(path), tracker)
 
 
-def demo():
-    """Exercise actual progress tracking, writing, timestamps and resume offline."""
-    class ExampleModel:
-        def transcribe(self, path, **options):
-            return iter([
-                SimpleNamespace(start=0, text="Welcome to the offline demo."),
-                SimpleNamespace(start=4.5, text="A second run skips completed uploads."),
-            ]), SimpleNamespace(language="en", duration=8.0)
+def old_timestamps(text, duration):
+    """Read a text-only record from an earlier CLI run or the optional GPU runner."""
+    text = text.partition("DETAILED TRANSCRIPT WITH TIMESTAMPS")[2] or text
+    segments = []
+    for stamp, line in re.findall(r"^\[(\d+(?::\d+){1,2})\]\s+(.+)$", text, re.MULTILINE):
+        seconds = 0
+        for number in stamp.split(":"):
+            seconds = seconds * 60 + int(number)
+        if segments:
+            segments[-1]["end"] = seconds
+        segments.append({"start": seconds, "end": max(seconds+1, duration or seconds+5), "text": line})
+    return segments
 
-    with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
-        tracker = ProgressTracker(root / "demo.db")
-        try:
-            video = VideoInfo("demo1234567", "example", "Synthetic example", 8, "Demo")
-            job, = tracker.queue([video])
-            engine = Transcriber(root, "fixture", "simulated", model=ExampleModel())
-            transcript = engine.transcribe_single(job["video_id"], "fixture", tracker)
-            if not transcript or tracker.queue([video]):
-                raise RuntimeError("Demo failed to save progress")
-            print(Path(transcript).read_text(encoding="utf-8"))
-            print("Offline demo passed. No audio or model was downloaded.")
-        finally:
-            tracker.close()
-    return 0
+
+def export_zip(tracker, videos, target):
+    """Only export completed jobs from this exact channel selection, never paths or media."""
+    records = []
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".zip.tmp")
+    try:
+        with zipfile.ZipFile(temporary, "w") as archive:
+            for video in videos:
+                row = tracker.conn.execute(
+                    "SELECT transcript_path, segments_json FROM videos WHERE video_id = ? AND status='completed'",
+                    (video.video_id,),
+                ).fetchone()
+                if not row or not row[0] or not Path(row[0]).is_file():
+                    continue
+                text = Path(row[0]).read_text(encoding="utf-8")
+                segments = json.loads(row[1]) if row[1] else old_timestamps(text, video.duration)
+                if not segments:
+                    continue
+                records.append({"video": video.video_id, "title": video.title, "segments": segments})
+                archive.writestr(f"transcripts/{video.video_id}.txt", text, compress_type=zipfile.ZIP_DEFLATED)
+            if not records:
+                raise ValueError("No completed transcripts with speech to export.")
+            data = json.dumps({"version": 1, "items": records}, ensure_ascii=False, separators=(",", ":"))
+            archive.writestr("channel.json", data, compress_type=zipfile.ZIP_STORED)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    logger.info("Exported %d of %d selected transcripts to %s", len(records), len(videos), target)
 
 
 def positive(value):
@@ -513,7 +537,7 @@ def positive(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--demo", action="store_true", help="run an offline example using simulated speech segments")
+    parser.add_argument("--export-zip", type=Path, help="write selected completed channel transcripts to a .zip file")
     source.add_argument("--audio", type=Path, help="transcribe one local media file and keep it")
     source.add_argument("--channel", help="YouTube channel URL with permission to download and transcribe")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
@@ -528,20 +552,23 @@ def main(argv=None):
     parser.add_argument("--download-only", action="store_true", help="download channel audio without running Whisper")
     args = parser.parse_args(argv)
     if args.offline and args.channel:
-        parser.error("Use --offline with --audio or --demo")
+        parser.error("Use --offline with --audio")
+    if args.export_zip and (not args.channel or args.download_only or args.export_zip.suffix.lower() != ".zip"):
+        parser.error("--export-zip requires --channel, a .zip output path and transcription enabled")
     if (args.download_only or args.limit or args.keep_audio) and not args.channel:
         parser.error("--download-only, --limit and --keep-audio require --channel")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        if args.demo:
-            return demo()
         args.data_dir = args.data_dir.resolve()
         tracker = ProgressTracker(args.data_dir / "transcription_progress.db")
         try:
             if args.audio:
                 return 0 if run_local(args, tracker) else 1
             videos = ChannelScraper(args.channel).scrape(args.limit)
-            return run_channel(args, tracker, videos)
+            status = run_channel(args, tracker, videos)
+            if args.export_zip:
+                export_zip(tracker, videos, args.export_zip)
+            return status
         finally:
             tracker.close()
     except KeyboardInterrupt:

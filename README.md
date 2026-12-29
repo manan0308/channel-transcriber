@@ -2,15 +2,21 @@
 
 Turn a YouTube channel or a local recording into plain text with timestamps. The channel workflow downloads a few files at a time, reuses one Whisper model and saves progress in SQLite. Run it on a CPU, a CUDA machine or an optional Modal GPU.
 
-## Hear the example
+## Transcribe in your browser
 
-Open [preview/index.html](preview/index.html) in a browser after cloning. Select any line to play it from its timestamp. The [nine-second recording](preview/sample.wav) uses an original script voiced by eSpeak NG. The [saved transcript](preview/transcript.txt) came from a CPU run of faster-whisper 1.2.1 with its base model.
+Open [Channel Transcriber](https://www.mananagarwal.in/ai-tinkering/channel-transcriber/) and choose **Files & folders**. Add recordings, select a spoken language or auto-detection, then start the batch. Choose a timestamp to replay audio. Search across your transcripts and download text, SRT subtitles or a ZIP containing everything.
 
-```text
-[00:00] The first video was about the moon.
-[00:03] The second was about the stars.
-[00:06] Now I can search both videos in a few seconds.
-```
+The first transcription fetches a pinned multilingual Whisper model from Hugging Face. Tiny uses roughly 65 MB including the runtime. Base requires roughly 105 MB. The app decodes recordings locally and runs one model in a Web Worker. It sends no recordings or transcripts to the server. It keeps the queue in memory, so download a copy before closing the tab. Use **Import transcripts** to reopen an archive or work with existing SRT and WebVTT files.
+
+Browser codec support varies. For unsupported formats, convert to WAV or use the Python command below. The browser decodes one entire recording into memory at a time. Use the CLI for long videos or memory-constrained devices. Review the result, especially mixed-language passages, names, numbers and timestamps.
+
+## Process an authorized YouTube channel
+
+1. Choose **YouTube channel** in the web app. Paste a channel URL or handle, then choose a batch size, model, language and terminal.
+2. Copy the setup commands and run them locally with Git, Python and Deno installed. Run the generated channel command from the repository directory. The browser never sends the channel URL to an inference server.
+3. Open the resulting **channel.zip** under **Import transcripts**. Select any timestamp to open the original upload on YouTube.
+
+The command reads the channel’s Videos tab. Start with one upload and select all uploads after checking the result. Use only content you have permission to download and transcribe. YouTube can restrict downloads from some locations. Keep yt-dlp and Deno current.
 
 ## Run locally
 
@@ -22,29 +28,19 @@ cd channel-transcriber
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python src/channel_transcriber.py --audio preview/sample.wav --language en
+python src/channel_transcriber.py --help
 ```
 
 On Windows, activate the environment with `.venv\Scripts\Activate.ps1` in PowerShell. The first transcription downloads model weights. Later runs can use `--offline` with a cached model. Local audio stays on the machine. Output goes under `data/transcripts/Local/`. The command preserves the input audio.
 
-For an offline check with only Python installed, run these commands from the project root.
+For an individual recording, set `RECORDING` to a local path. For a channel, set `CHANNEL_URL` to the channel’s full HTTPS address.
 
 ```sh
-python3 src/channel_transcriber.py --demo
-python3 -m unittest discover -s tests -v
+python src/channel_transcriber.py --audio "$RECORDING"
+python src/channel_transcriber.py --channel "$CHANNEL_URL" --limit 1 --export-zip channel.zip
 ```
 
-The demo uses simulated speech segments to check transcript writing and resume behavior. The tests simulate YouTube and Whisper, so no account, network, GPU or weights are necessary.
-
-## Process a channel
-
-Use recordings you have permission to download and process. Supply an actual channel URL and start with one upload.
-
-```sh
-python src/channel_transcriber.py --channel 'https://www.youtube.com/@YourChannel' --limit 1
-```
-
-The program reads the channel's **Videos** tab. Omit `--limit 1` to process all accessible uploads from that tab. YouTube may restrict downloads, particularly from server IP addresses. Keep yt-dlp current and install Deno if yt-dlp requests a JavaScript runtime. You can always use `--audio` with a local recording.
+Omit `--limit 1` for all uploads. The ZIP contains text and a machine-readable index of completed transcripts in the current selection. It excludes recordings, credential files and the SQLite database. Repeating the command replaces the named archive. Keep a separate copy if you want to preserve an earlier selection.
 
 | Option | Effect |
 | --- | --- |
@@ -68,15 +64,39 @@ Install `requirements-modal.txt` and sign in with the Modal CLI. Download a smal
 
 ```sh
 python -m pip install -r requirements-modal.txt
-python src/channel_transcriber.py --channel 'https://www.youtube.com/@YourChannel' --limit 1 --download-only
+python src/channel_transcriber.py --channel "$CHANNEL_URL" --limit 1 --download-only
 modal run scripts/modal_hybrid.py --audio-dir 'data/temp_audio/CHANNEL' --max-files 1
 ```
 
 Review the filenames. Repeat the last command with `--confirm-upload` to send the selected audio bytes to GPU workers. The runner processes registered downloads from the specified folder, saves timestamped text under `data/transcripts/CHANNEL/` and retains the audio. Start with one file. A batch accepts up to 20 files and uses up to four workers. The cloud path needs an active Modal account and GPU quota. The offline tests cover local processing only.
 
-## Serve the preview
+## Build and test the browser app
 
-Copy only the six files in `preview/` to a static directory on your web server. Keep the folder structure intact and use a URL ending in a slash. For a local check run `python3 -m http.server 8080 --bind 127.0.0.1 --directory preview` and visit [localhost](http://127.0.0.1:8080/). No inference service or upload endpoint is required.
+Use Node.js 20 or later and Python 3.11 or 3.12 from the repo root.
+
+```sh
+npm ci --ignore-scripts
+npm test
+python -m unittest discover -s tests -v
+npm run build
+python -m http.server 8080 --bind 127.0.0.1 --directory web-dist
+```
+
+Open [localhost](http://127.0.0.1:8080/). Python tests use isolated progress databases and mocked network services. Installing `requirements.txt` also enables the real audio decoder test. Browser unit tests cover command validation, input segmentation, subtitle conversion and archive validation.
+
+To exercise real browser transcription, build the app first. Install Python Playwright with `python -m pip install playwright`, run `python -m playwright install chromium`, then run `python tests/browser_check.py "$RECORDING"` with a short recording you may process. The check opens a temporary localhost server, loads public model weights, verifies mobile and desktop widths, transcribes the recording, and reopens the downloaded ZIP.
+
+Deploy only `web-dist/` under a URL ending in a slash. Serve JavaScript modules as JavaScript and WebAssembly as `application/wasm`. The static app needs HTTPS or localhost. With a strict Content Security Policy, allow the following directives.
+
+```text
+default-src 'self'
+script-src 'self' 'wasm-unsafe-eval'
+worker-src 'self' blob:
+media-src 'self' blob:
+connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co
+```
+
+The build bundles [Transformers.js](https://github.com/huggingface/transformers.js), [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) and [fflate](https://github.com/101arrowz/fflate). Model revisions for [Whisper tiny](https://huggingface.co/Xenova/whisper-tiny) and [Whisper base](https://huggingface.co/Xenova/whisper-base) are pinned in `web/engine.js`.
 
 ## License
 

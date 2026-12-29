@@ -22,7 +22,6 @@ transcripts/
 *.webm
 *.mp4
 *.wav
-!preview/sample.wav
 *.aiff
 *.opus
 *.ogg
@@ -39,3 +38,8 @@ venv/
 build/
 dist/
 .DS_Store
+
+# Browser build and local browser test artifacts
+node_modules/
+.qa/
+web-dist/

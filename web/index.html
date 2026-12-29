@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Transcribe batches of audio and video in your browser, or run a YouTube channel job on your computer and search the results.">
+<title>Channel Transcriber · Manan Agarwal</title>
+<link rel="stylesheet" href="./style.css">
+<script data-cfasync="false" type="module" src="./app.js"></script>
+</head>
+<body>
+<header><a href="https://www.mananagarwal.in/ai-tinkering/">← AI Tinkering</a>
+<a href="https://github.com/manan0308/channel-transcriber">Source on GitHub ↗</a></header>
+<main>
+  <div class="mast">
+    <svg viewBox="0 0 64 64" class="mark" aria-hidden="true"><rect width="64" height="64" rx="17" fill="currentColor"/><path d="M12 30v5m7-13v20m7-27v34m7-26v18m7-23v28m7-20v12m6-9v6" stroke="#f7ffda" stroke-width="3.6" stroke-linecap="round"/></svg>
+    <div><h1>Channel Transcriber</h1><p>Turn a folder of recordings or a YouTube channel into searchable, timestamped text.</p></div>
+  </div>
+  <noscript>Enable JavaScript to run the browser transcriber.</noscript>
+  <div class="modes" aria-label="Input type" role="group">
+    <button aria-pressed="true" id="media-tab" aria-controls="media">Files &amp; folders</button>
+    <button aria-pressed="false" id="channel-tab" aria-controls="channel">YouTube channel</button>
+  </div>
+  <div class="layout">
+    <section id="media" class="panel" aria-label="Transcription settings">
+      <div id="drop">
+        <svg viewBox="0 0 56 48" width="55" height="46" fill="none" aria-hidden="true">
+          <path d="M5 9Q5 5 10 5H23L29 12H47Q51 12 51 16V37Q51 42 46 42H10Q5 42 5 37Z" stroke="currentColor" stroke-width="2" fill="#d3ecdf"/>
+          <path d="M5 17H51M18 28v3m5-6v9m5-12v15m5-11v7m5-5v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <h2>Drop audio or video here</h2>
+        <p>WAV, MP3, M4A, MP4, WebM and more</p>
+        <div class="actions"><button class="primary" id="choose">Choose files</button><button id="folder">Add folder</button></div>
+        <input hidden type="file" id="files" accept="audio/*,video/*,.srt,.vtt,.zip" multiple>
+        <input hidden type="file" id="folders" webkitdirectory multiple>
+      </div>
+      <div class="grid">
+        <label>Spoken language<select id="language"></select></label>
+        <label>Whisper model<select id="model"><option value="tiny">Tiny · faster</option><option value="base">Base · larger</option></select></label>
+      </div>
+      <p class="fine" id="model-size"></p>
+      <button id="start" class="primary wide" disabled>Start transcription</button>
+      <p class="fine">Files stay on this device. For long recordings, use the <a href="https://github.com/manan0308/channel-transcriber#run-locally">local CLI</a>.</p>
+    </section>
+    <section hidden id="channel" class="panel" aria-label="Channel workflow">
+      <h2>Run a channel on your computer</h2>
+      <p>YouTube downloads run locally with Python and yt-dlp. Choose a channel you have permission to download and transcribe.</p>
+      <form id="job">
+        <label>Channel URL or handle<input id="url" type="text" spellcheck="false" autocomplete="off" required placeholder="youtube.com/@handle" maxlength="255"></label>
+        <div class="grid">
+          <label>Uploads<select id="quantity"><option value="1">Latest upload</option><option value="5">Latest 5</option><option value="25">Latest 25</option><option value="">All uploads</option></select></label>
+          <label>Spoken language<select id="cli-language"></select></label>
+          <label>Whisper model<select id="cli-model"><option value="tiny">Tiny</option><option value="base" selected>Base</option><option value="small">Small</option><option value="medium">Medium</option></select></label>
+          <label>Terminal<select id="platform"><option value="sh">macOS / Linux</option><option value="ps">PowerShell</option></select></label>
+        </div>
+        <p role="alert" id="url-error" class="error" hidden></p>
+        <button class="primary wide">Build channel command</button>
+      </form>
+      <div id="command" hidden>
+        <h3>1. Set up once</h3>
+        <p class="fine">Install Git, Python 3.11 or 3.12 and Deno. Run these lines from a new working directory.</p>
+        <pre id="setup"></pre><button class="small" data-copy="setup">Copy setup</button>
+        <h3>2. Run the job</h3>
+        <p class="fine">Run inside the channel-transcriber repository. Repeat this command to resume interrupted work. It replaces channel.zip with the latest export.</p>
+        <pre id="run"></pre><button class="small" data-copy="run">Copy command</button>
+        <h3>3. Open channel.zip</h3>
+        <p class="fine">Use “Import transcripts” to search the resulting archive and jump to timestamps on YouTube.</p>
+        <button id="open-channel">Open channel.zip</button>
+      </div>
+    </section>
+    <section id="queue" class="panel" aria-label="Batch queue">
+      <div class="row"><h2>Batch <span id="count">0</span></h2><button id="clear" class="link" hidden>Clear batch</button></div>
+      <div id="status" role="status" aria-live="polite" hidden></div>
+      <progress id="progress" hidden aria-label="File progress"></progress>
+      <div id="items"></div>
+      <div id="empty">
+        <svg viewBox="0 0 160 48" width="148" height="48" aria-hidden="true"><path d="M3 24h1m5-2v4m6-5v6m6-10v14m6-19v24m6-17v10m6-7v4m6-13v22m6-28v34m6-23v12m6-9v6m6-13v20m6-30v40m6-32v24m6-17v10m6-8v6m6-15v24m6-31v38m6-27v16m6-13v10m6-7v4m6-10v16m6-22v28m6-21v14m6-10v6m6-4v2m6-1h1" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+        <h3>Your batch is empty</h3>
+        <p>Queue recordings or import existing captions. Search across files and export text or subtitles.</p>
+      </div>
+      <div class="row end"><button id="import" class="small">Import transcripts</button><button id="export" class="small" hidden>Download all ↓</button></div>
+      <input hidden type="file" id="archives" accept=".srt,.vtt,.zip" multiple>
+      <p class="fine" id="import-hint">Accepts SRT, VTT and Channel Transcriber ZIP files.</p>
+    </section>
+  </div>
+  <div id="notice" role="status" hidden></div>
+  <section class="panel" id="results" hidden>
+    <div class="row"><h2>Transcripts</h2><label class="search"><input type="search" id="search" aria-label="Search all transcripts" placeholder="Search all transcripts"></label></div>
+    <div id="search-results" hidden></div>
+    <div id="viewer" hidden>
+      <div class="row"><h3 id="title"></h3><div class="actions"><button class="small" id="copy-text">Copy text</button><button class="small" id="txt">TXT ↓</button><button class="small" id="srt">SRT ↓</button></div></div>
+      <audio controls id="player" hidden preload="metadata"></audio>
+      <p id="hint" class="fine"></p>
+      <div id="lines"></div>
+    </div>
+  </section>
+  <footer>Download your transcripts before closing the tab. Review names, numbers and timing against the recording.</footer>
+</main>
+</body>
+</html>

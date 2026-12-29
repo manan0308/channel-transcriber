@@ -5,7 +5,9 @@ import io
 import importlib.util
 from pathlib import Path
 import sqlite3
-import subprocess
+import json
+import zipfile
+import wave
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -49,19 +51,21 @@ class FakeWhisper:
     def transcribe(self, path, **options):
         if not Path(path).is_file():
             raise ValueError("Missing audio")
-        return iter([SimpleNamespace(start=3662.7, text=" Synthetic speech.")]), SimpleNamespace(
+        return iter([SimpleNamespace(start=3662.7, end=3664.99, text=" Synthetic speech.")]), SimpleNamespace(
             language="en", duration=3665.1
         )
 
 
 class AudioIntegrationTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("faster_whisper"), "install requirements.txt for audio decoding")
-    def test_installed_decoder_can_read_sample(self):
-        # Exercise faster-whisper and PyAV together without fetching model weights.
+    def test_installed_decoder_reads_pcm(self):
         from faster_whisper.audio import decode_audio
-        path = Path(app.__file__).resolve().parents[1] / "preview" / "sample.wav"
-        audio = decode_audio(str(path), sampling_rate=16000)
-        self.assertAlmostEqual(len(audio) / 16000, 9.008, places=2)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "blank.wav"
+            with wave.open(str(path), "wb") as audio:
+                audio.setparams((1,2,16000,0,"NONE","NONE"))
+                audio.writeframes(bytes(32000))
+            self.assertEqual(len(decode_audio(str(path), sampling_rate=16000)), 16000)
 
 
 class TranscriberTests(unittest.TestCase):
@@ -87,13 +91,21 @@ class TranscriberTests(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(self.database)) as con:
             return dict(con.execute("SELECT video_id,status FROM videos"))
 
-    def test_demo_in_isolated_interpreter(self):
-        result = subprocess.run(
-            [sys.executable, "-I", "-S", str(Path(app.__file__).resolve()), "--demo"],
-            cwd=self.root, check=True, capture_output=True, text=True,
-        )
-        self.assertIn("Offline demo passed", result.stdout)
-        self.assertEqual(list(self.root.iterdir()), [])
+    def test_selected_channel_to_browser_archive(self):
+        archive = self.root / "channel.zip"
+        self.assertEqual(self.cli(*self.command), 0)
+        self.assertEqual(self.cli(*self.command,"--limit","1","--export-zip",str(archive)), 0)
+        with zipfile.ZipFile(archive) as z:
+            self.assertEqual(set(z.namelist()), {"channel.json","transcripts/UC012345678.txt"})
+            data = json.loads(z.read("channel.json"))
+            self.assertEqual(data["items"][0]["segments"][0]["start"],3662.7)
+            self.assertNotIn(str(self.root), str(data))
+            self.assertEqual(z.getinfo("channel.json").compress_type, zipfile.ZIP_STORED)
+
+    def test_older_transcripts(self):
+        lines = app.old_timestamps("[00:03] One\n[01:01:03] Two", 3700)
+        self.assertEqual(lines[0]["end"], 3663)
+        self.assertEqual(lines[-1]["end"], 3700)
 
     def test_filter_channel_urls(self):
         expected = "https://www.youtube.com/@example/videos"
@@ -160,18 +172,6 @@ class TranscriberTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.cli(*self.command, *args)
         self.assertFalse(FakeYouTube.downloads)
-
-    def test_sample_matches_player(self):
-        preview = Path(app.__file__).resolve().parents[1] / "preview"
-        page = (preview / "index.html").read_text(encoding="utf-8")
-        raw = (preview / "transcript.txt").read_text(encoding="utf-8")
-        self.assertTrue((preview / "sample.wav").is_file())
-        self.assertEqual(raw.count("[00:"), 3)
-        for line in raw.splitlines():
-            if line.startswith("[00:"):
-                self.assertIn(line[1:6], page)
-                self.assertIn(line[8:], page)
-
 
 if __name__ == "__main__":
     unittest.main()
