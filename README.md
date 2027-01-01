@@ -1,15 +1,31 @@
 # Channel Transcriber
 
-[**Open Channel Transcriber**](https://www.mananagarwal.in/ai-tinkering/channel-transcriber/) · [All apps](https://www.mananagarwal.in/apps/)
+[Browser app](#start-the-browser-app) · [Python CLI](#run-locally) · [More projects](https://www.mananagarwal.in/ai-tinkering/)
 
-Turn a batch of recordings into searchable transcripts. Search across files, jump to the matching audio and export text or subtitles. For a YouTube channel, the app prepares a command to run on your computer.
+Turn a batch of recordings into searchable transcripts. Search across files, jump to the matching audio and export text or subtitles. Run the browser app or Python command-line tool on your own computer.
 
 | What you have | Where to start |
 | --- | --- |
-| Audio, video or a folder of recordings | **Files & folders** in the browser |
-| An SRT, WebVTT or a ZIP made by this tool | **Import transcripts** in the Batch panel |
+| Audio, video or a folder of recordings | [Start the browser app](#start-the-browser-app) and choose **Files & folders** |
+| An SRT, WebVTT or a ZIP made by this tool | [Start the browser app](#start-the-browser-app) and choose **Import transcripts** in the Batch panel |
 | A YouTube channel you have permission to process | [YouTube channel workflow](#process-an-authorized-youtube-channel) |
 | A long recording or a job you need to resume | [Python command-line tool](#run-locally) |
+
+## Start the browser app
+
+Use Git, Node.js 20 or newer, npm, `tar` and Python 3.11 or 3.12. The browser version runs independently of the Python transcription packages.
+
+```sh
+git clone https://github.com/manan0308/channel-transcriber.git
+cd channel-transcriber
+npm ci --ignore-scripts
+npm run build
+python3 -m http.server 8074 --bind 127.0.0.1 --directory web-dist
+```
+
+Open [the local transcriber](http://127.0.0.1:8074/). Keep this server running as you work. Stop it with Ctrl+C and repeat the last command from the repository root to start it again.
+
+The first build downloads a pinned Transformers.js browser distribution from the npm registry. It verifies the SHA-512 digest before extracting the browser assets and licence. The archive is cached in `.runtime-cache/`.
 
 ## Transcribe files in your browser
 
@@ -23,7 +39,7 @@ Use **Import transcripts** to reopen the ZIP. It contains no recordings. Stop a 
 
 Your browser decodes one recording at a time and runs Whisper locally. The web app keeps audio, filenames, captions and search terms on your device. It stores the queue in memory. Copying and downloading transcripts puts them on your clipboard or device. Opening a YouTube timestamp navigates to YouTube.
 
-On first use the app downloads the speech engine from the site and model weights from Hugging Face. Allow about 65 MB in total for Tiny or 105 MB for Base. After a successful online run, look for **Ready offline** before disconnecting. That browser can then reopen the app and transcribe using the saved model. Storage limits, private browsing or clearing site data may remove the cache.
+On first use the app loads the speech engine from your local server and downloads model weights from Hugging Face. Allow about 65 MB in total for Tiny or 105 MB for Base. After a successful online run, look for **Ready offline** before disconnecting. That browser can then reopen the app and transcribe using the saved model. Storage limits, private browsing or clearing site data may remove the cache.
 
 Auto-detection uses the first voiced section of each file. Choose a language manually if the introduction is unrepresentative. Review names, numbers and timing, especially in mixed speech. If a browser cannot decode a file, try PCM WAV or MP3. For long recordings or limited device memory, use the Python tool.
 
@@ -37,7 +53,7 @@ Only download and transcribe material you have permission to process. YouTube ma
 
 ## Run locally
 
-Use Python 3.11 or 3.12. These commands assume a macOS or Linux shell.
+Use Python 3.11 or 3.12. These commands assume a macOS or Linux shell. If you have already cloned the repository, open a terminal in that directory and start at the virtual environment step.
 
 ```sh
 git clone https://github.com/manan0308/channel-transcriber.git
@@ -87,19 +103,16 @@ modal run scripts/modal_hybrid.py --audio-dir 'data/temp_audio/CHANNEL' --max-fi
 
 Review the filenames. Repeat the last command with `--confirm-upload` to send the selected audio bytes to GPU workers. The runner processes registered downloads from the specified folder, saves timestamped text under `data/transcripts/CHANNEL/` and retains the audio. Start with one file. A batch accepts up to 20 files and uses up to four workers. The cloud path needs an active Modal account and GPU quota. The offline tests cover local processing only.
 
-## Build and test the browser app
+## Tests and self-hosting
 
-Use Node.js 20 or newer, npm, `tar` and Python 3.11 or 3.12. Run these commands from the cloned repository root. The first build downloads the pinned Transformers.js browser distribution from the npm registry. It verifies the SHA-512 digest before extracting only its browser assets and licence. The archive is cached in `.runtime-cache/`.
+From the repository root, run the browser build above and activate the Python virtual environment from [Run locally](#run-locally) before running the tests.
 
 ```sh
-npm ci --ignore-scripts
 npm test
 python -m unittest discover -s tests -v
-npm run build
-python -m http.server 8080 --bind 127.0.0.1 --directory web-dist
 ```
 
-Open [localhost](http://127.0.0.1:8080/). Python tests use isolated progress databases and mocked network services. Installing `requirements.txt` also enables the real audio decoder test. Browser unit tests cover command validation, input segmentation, subtitle conversion and archive validation.
+Python tests use isolated progress databases and mocked network services. Installing `requirements.txt` also enables the real audio decoder test. Browser unit tests cover command validation, input segmentation, subtitle conversion and archive validation.
 
 To exercise real browser transcription, build the app first. Install Python Playwright with `python -m pip install playwright`, run `python -m playwright install chromium`, then run `python tests/browser_check.py "$RECORDING"` with a short recording you may process. The check opens a temporary localhost server, loads public model weights, verifies mobile and desktop widths, transcribes the recording, and reopens the downloaded ZIP.
 
